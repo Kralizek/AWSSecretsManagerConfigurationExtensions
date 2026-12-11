@@ -20,21 +20,40 @@ namespace Investigation.LazyKnownSecret;
 ///   reached without fetching (e.g. a custom <c>KeyGenerator</c> that escapes the section).</item>
 /// </list>
 /// </remarks>
+/// <summary>How threads that arrive while the first fetch is in flight wait for it.</summary>
+public enum FirstAccessWait
+{
+    /// <summary>Every caller enters a lock; the holder blocks on the fetch with <c>GetAwaiter().GetResult()</c>.</summary>
+    Lock,
+
+    /// <summary>As <see cref="Lock"/>, but the holder runs the fetch with <c>Task.Run</c> and blocks on that task.</summary>
+    LockTaskRun,
+
+    /// <summary>The first caller starts the fetch with <c>Task.Run</c>; every caller blocks on the same task.</summary>
+    SharedTask,
+}
+
 public sealed class LazyPrototypeProvider : ConfigurationProvider
 {
     private readonly string _target;
     private readonly string[] _targetSegments;
     private readonly Func<CancellationToken, Task<IDictionary<string, string?>>> _fetch;
     private readonly Lock _gate = new();
+    private readonly FirstAccessWait _wait;
     private volatile bool _loaded;
+    private Task? _loadTask;
     private int _fetchCount;
 
-    public LazyPrototypeProvider(string targetSection, Func<CancellationToken, Task<IDictionary<string, string?>>> fetch)
+    public LazyPrototypeProvider(
+        string targetSection,
+        Func<CancellationToken, Task<IDictionary<string, string?>>> fetch,
+        FirstAccessWait wait = FirstAccessWait.Lock)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(targetSection);
         _target = targetSection.Trim(':');
         _targetSegments = _target.Split(':');
         _fetch = fetch;
+        _wait = wait;
     }
 
     public int FetchCount => Volatile.Read(ref _fetchCount);
@@ -84,18 +103,57 @@ public sealed class LazyPrototypeProvider : ConfigurationProvider
     private void EnsureLoaded()
     {
         if (_loaded) return;
+
+        if (_wait == FirstAccessWait.SharedTask)
+        {
+            Task task;
+            lock (_gate)
+            {
+                if (_loaded) return;
+                task = _loadTask ??= Task.Run(async () =>
+                {
+                    Apply(await FetchAsync().ConfigureAwait(false));
+                    _loaded = true;
+                });
+            }
+
+            try
+            {
+                task.GetAwaiter().GetResult();
+            }
+            catch
+            {
+                lock (_gate)
+                {
+                    if (ReferenceEquals(_loadTask, task)) _loadTask = null;
+                }
+                throw;
+            }
+            return;
+        }
+
         lock (_gate)
         {
             if (_loaded) return;
-            FetchAndApply();
+            if (_wait == FirstAccessWait.LockTaskRun)
+                Apply(Task.Run(FetchAsync).GetAwaiter().GetResult());
+            else
+                FetchAndApply();
             _loaded = true;
         }
     }
 
-    private void FetchAndApply()
+    private Task<IDictionary<string, string?>> FetchAsync()
     {
         Interlocked.Increment(ref _fetchCount);
-        var values = _fetch(CancellationToken.None).ConfigureAwait(false).GetAwaiter().GetResult();
+        return _fetch(CancellationToken.None);
+    }
+
+    private void FetchAndApply()
+        => Apply(FetchAsync().ConfigureAwait(false).GetAwaiter().GetResult());
+
+    private void Apply(IDictionary<string, string?> values)
+    {
 
         var outside = values.Keys.Where(k => !IsTargetOrDescendant(k)).ToArray();
         if (outside.Length > 0)
