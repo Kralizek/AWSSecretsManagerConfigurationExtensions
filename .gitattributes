@@ -1,0 +1,2 @@
+# Shell scripts run inside the Linux dev container: keep LF on Windows checkouts too.
+*.sh text eol=lf
