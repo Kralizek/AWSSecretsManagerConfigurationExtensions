@@ -6,6 +6,9 @@
 		"ghcr.io/devcontainers/features/github-cli:1": {},
 		"olliglorioso/git-completion/git-completion": "latest"
 	},
+	"initializeCommand": "gh auth token > .devcontainer/.gh-token || exit 0",
+	"postStartCommand": "bash .devcontainer/github-auth.sh",
+	"waitFor": "postStartCommand",
 	"customizations": {
 		"vscode": {
 			"extensions": [
