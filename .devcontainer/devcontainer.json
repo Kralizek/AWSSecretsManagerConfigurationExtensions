@@ -1,7 +1,12 @@
 {
 	"name": "C# (.NET)",
-	"image": "mcr.microsoft.com/devcontainers/dotnet:0-6.0-bullseye",
+	"image": "mcr.microsoft.com/devcontainers/dotnet:11.0",
 	"features": {
+		"ghcr.io/devcontainers/features/dotnet:2": {
+			"version": "none",
+			"dotnetRuntimeVersions": "10.0",
+			"aspNetCoreRuntimeVersions": "10.0"
+		},
 		"ghcr.io/devcontainers/features/aws-cli:1": {},
 		"ghcr.io/devcontainers/features/github-cli:1": {},
 		"olliglorioso/git-completion/git-completion": "latest"
